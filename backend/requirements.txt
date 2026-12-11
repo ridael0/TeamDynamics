@@ -19,7 +19,7 @@ python-multipart==0.0.34
 # CRITICAL) with no fix, and it pinned ecdsa/pyasn1 to vulnerable versions.
 PyJWT==2.14.0
 bcrypt==4.2.1
-gunicorn==23.0.0
+gunicorn==27.0.1
 # redis 6 no longer caps PyJWT below 3, which lets us ship the fixed release.
 redis[hiredis]==6.4.0
 stripe==11.5.0
