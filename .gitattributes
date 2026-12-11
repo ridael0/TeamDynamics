@@ -1,0 +1,9 @@
+# Line endings matter for anything that runs inside a Linux container.
+# Contributors on Windows would otherwise commit CRLF and break `sh` scripts
+# with "set: Illegal option -".
+* text=auto
+*.sh text eol=lf
+*.conf text eol=lf
+Dockerfile text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf

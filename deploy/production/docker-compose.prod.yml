@@ -1,0 +1,105 @@
+# Production compose for VM2 (AWS lab).
+#
+# Differs from the local lab on purpose:
+#   * images come from GHCR by immutable tag; nothing is built on the host
+#   * PostgreSQL is NOT a container: it runs on VM3 and is reached over TLS
+#   * TLS material is issued for the public name (Let's Encrypt) and mounted
+#     from /opt/teamdynamics/tls
+#   * the only published ports are 80 and 443
+#
+# Written for the AWS lab and NOT executed against AWS. The verified reference
+# implementation remains docker-compose.yml in the repository root.
+
+name: teamdynamics
+
+services:
+  api:
+    image: ghcr.io/${IMAGE_OWNER}/teamdynamics-backend:${IMAGE_TAG}
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "8000"
+      DATABASE_URL: ${DATABASE_URL}
+      DB_SSL_CA: /run/certs/ca.crt
+      DB_SSL_VERIFY: "true"
+      FRONTEND_URL: ${PUBLIC_ORIGIN}
+      COOKIE_SECURE: "true"
+      FORWARDED_ALLOW_IPS: "*"
+      WEB_CONCURRENCY: "1"
+    volumes:
+      - ./tls/ca.crt:/run/certs/ca.crt:ro
+    networks:
+      - edge
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+    mem_limit: 640m
+    pids_limit: 256
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - python -c "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3).status == 200 else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  web:
+    image: ghcr.io/${IMAGE_OWNER}/teamdynamics-frontend:${IMAGE_TAG}
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+    networks:
+      - edge
+    depends_on:
+      - api
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /app/.next/cache
+    mem_limit: 512m
+    pids_limit: 256
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - node -e "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 30s
+
+  proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/conf.d:/etc/nginx/conf.d:ro
+      - ./tls/fullchain.pem:/etc/nginx/certs/server.crt:ro
+      - ./tls/privkey.pem:/etc/nginx/certs/server.key:ro
+    networks:
+      - edge
+    depends_on:
+      - web
+      - api
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    pids_limit: 128
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget --no-check-certificate -q -O /dev/null https://127.0.0.1/healthz || exit 1
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 20s
+
+networks:
+  edge:
+    driver: bridge

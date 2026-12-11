@@ -1,0 +1,10 @@
+# Test and lint tooling. Deliberately separate from requirements.txt so the
+# runtime image stays free of pytest, coverage and linters.
+#
+# Versions are pinned: a CI gate that silently changes version is not a gate.
+
+-r requirements.txt
+
+pytest==9.2.0
+pytest-cov==7.1.0
+ruff==0.17.7

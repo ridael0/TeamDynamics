@@ -1,0 +1,21 @@
+# Keep planning, audit, and generated Markdown local.
+*.md
+!**/README.md
+
+# ── Deployment secrets and local TLS material ────────────────────────
+# Never commit private keys, certificates or environment files.
+.env
+.env.*
+!.env.example
+deploy/certs/*.key
+deploy/certs/*.crt
+deploy/certs/*.csr
+deploy/certs/*.srl
+deploy/certs/*.ext
+.deploy-tmp/
+
+# CI artefacts
+junit.xml
+coverage.xml
+htmlcov/
+.pytest_cache/

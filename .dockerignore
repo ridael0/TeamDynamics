@@ -1,0 +1,53 @@
+# Build context hygiene for every image in this repository.
+# Secrets and heavyweight artefacts must never reach the daemon.
+
+.git
+.gitignore
+**/.git
+
+# Secrets
+.env
+.env.*
+!.env.example
+**/.env
+**/.env.*
+!**/.env.example
+
+# Node / Next.js
+**/node_modules
+**/.next
+**/out
+**/build
+**/*.tsbuildinfo
+
+# Python
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.venv
+**/venv
+**/*.egg-info
+
+# Test and analysis artefacts
+**/coverage
+**/.coverage
+**/htmlcov
+**/test-results
+testsprite_tests
+
+# Local data and logs
+**/*.db
+**/*.sqlite3
+**/*.log
+backend/data/__pycache__
+
+# Documentation is not needed inside runtime images
+docs
+
+# Terraform (when added later) and editor noise
+**/.terraform
+**/*.tfstate*
+**/.idea
+**/.vscode
+**/Thumbs.db
+**/.DS_Store

@@ -1,0 +1,174 @@
+# TeamDynamics local/lab deployment.
+#
+#   cp .env.example .env          # then edit secrets
+#   docker compose --profile tools run --rm certs
+#   docker compose build
+#   docker compose up -d
+#   xdg-open https://teamdynamics.local   (add 127.0.0.1 teamdynamics.local to hosts)
+#
+# Only the proxy publishes ports. The API and the database are reachable from
+# inside the Docker networks only, and the database sits on a network that has
+# no route to the internet.
+
+name: teamdynamics
+
+services:
+  # ── PostgreSQL ──────────────────────────────────────────────────────
+  db:
+    build:
+      context: .
+      dockerfile: deploy/postgres/Dockerfile
+    image: teamdynamics-db:local
+    restart: unless-stopped
+    command:
+      - -c
+      - ssl=on
+      - -c
+      - ssl_cert_file=/var/lib/postgresql/server.crt
+      - -c
+      - ssl_key_file=/var/lib/postgresql/server.key
+      - -c
+      - hba_file=/etc/postgresql/pg_hba.conf
+      - -c
+      - password_encryption=scram-sha-256
+      - -c
+      - log_connections=on
+      - -c
+      - log_disconnections=on
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-teamdynamics}
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      TD_DB_USER: ${TD_DB_USER:-td_app}
+      TD_DB_PASSWORD: ${TD_DB_PASSWORD:?set TD_DB_PASSWORD in .env}
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    networks:
+      - internal
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}" -h 127.0.0.1
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 20s
+
+  # ── FastAPI backend ─────────────────────────────────────────────────
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    image: teamdynamics-api:local
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      PORT: "8000"
+      # The application connects with a dedicated, non-superuser role and
+      # verifies the server certificate against the project CA.
+      DATABASE_URL: postgresql://${TD_DB_USER:-td_app}:${TD_DB_PASSWORD}@db:5432/${POSTGRES_DB:-teamdynamics}?sslmode=verify-full
+      DB_SSL_CA: /run/certs/ca.crt
+      DB_SSL_VERIFY: "true"
+      FRONTEND_URL: ${PUBLIC_ORIGIN:-https://teamdynamics.local}
+      COOKIE_SECURE: "${COOKIE_SECURE:-true}"
+      # Only containers on the edge network can reach this service, and the
+      # proxy always sets X-Forwarded-For, so trusting it is safe here.
+      FORWARDED_ALLOW_IPS: "*"
+      WEB_CONCURRENCY: "1"
+    volumes:
+      - ./deploy/certs/ca.crt:/run/certs/ca.crt:ro
+    networks:
+      - edge
+      - internal
+    depends_on:
+      db:
+        condition: service_healthy
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      - /tmp
+
+  # ── Next.js frontend ────────────────────────────────────────────────
+  web:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        # Inlined at build time; must be the public origin served by the proxy.
+        NEXT_PUBLIC_API_URL: ${PUBLIC_ORIGIN:-https://teamdynamics.local}
+        NEXT_PUBLIC_GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+    image: teamdynamics-web:local
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+    networks:
+      - edge
+    depends_on:
+      - api
+    security_opt:
+      - no-new-privileges:true
+    read_only: true
+    tmpfs:
+      # next/image writes its optimisation cache here at runtime.
+      - /app/.next/cache
+
+  # ── Edge reverse proxy (TLS termination) ────────────────────────────
+  proxy:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    ports:
+      - "${HTTP_PORT:-80}:80"
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./deploy/nginx/conf.d:/etc/nginx/conf.d:ro
+      # Mount only the pair nginx needs. The CA key stays out of the proxy.
+      - ./deploy/certs/server.crt:/etc/nginx/certs/server.crt:ro
+      - ./deploy/certs/server.key:/etc/nginx/certs/server.key:ro
+    networks:
+      - edge
+    depends_on:
+      - web
+      - api
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - wget --no-check-certificate -q -O /dev/null https://127.0.0.1/healthz || exit 1
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+  # ── Certificate generation (run on demand) ──────────────────────────
+  #   docker compose --profile tools run --rm certs
+  certs:
+    profiles: ["tools"]
+    image: alpine:3.20
+    working_dir: /src
+    volumes:
+      - .:/src
+    command:
+      - sh
+      - -c
+      - apk add --no-cache openssl >/dev/null && sh deploy/certs/generate-certs.sh
+    network_mode: none
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  # Public path: proxy -> web/api
+  edge:
+    driver: bridge
+  # Private path: api -> db. No internet route, nothing else attaches.
+  internal:
+    driver: bridge
+    internal: true
+
+volumes:
+  db-data:
