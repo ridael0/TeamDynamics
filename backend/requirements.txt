@@ -6,7 +6,7 @@ starlette==1.6.0
 uvicorn[standard]==0.34.2
 python-dotenv==1.1.0
 openai==1.82.0
-google-genai==1.14.0
+google-genai==3.8.0
 pydantic[email]==2.11.3
 asyncpg==0.30.0
 httpx==0.28.1
