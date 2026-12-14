@@ -13,7 +13,7 @@
 # Build context is the repository root:
 #   docker build -f deploy/postgres/Dockerfile -t teamdynamics-db .
 
-FROM postgres:16-alpine
+FROM postgres:19-alpine
 
 COPY deploy/certs/db.crt /var/lib/postgresql/server.crt
 COPY deploy/certs/db.key /var/lib/postgresql/server.key
